@@ -1,30 +1,21 @@
 use std::fmt::Display;
 use std::str::FromStr;
 
+use diesel::deserialize::FromSql;
+use diesel::deserialize::FromSqlRow;
+use diesel::expression::AsExpression;
+use diesel::serialize::ToSql;
+use diesel::sql_types::Binary;
+use diesel::sqlite::Sqlite;
 use diesel::{declare_sql_function, QueryResult, SqliteConnection};
 use serde::Deserialize;
 use serde::Serialize;
 
-// Custom type implementation steps:
-//
-// We want to change our id type to uuid's to make the id's non-sequential
-// For that we need to implement a custom type wrapper as the diesel SQLite backend
-// doesn't support uuid's out of the box. We want to store uuid's as binary data
-// in the database, as they are "just" 128bit numbers.
-//
-// For this we need to:
-// 1. Add the relevant two diesel derives to the `Uuid` type (don't miss the required attribute)
-// 2. Implement `FromSql` and `ToSql` for the Uuid type
-// 3. Define a SQL function in the `extern "SQL" block below to
-//    generate UUID's in SQL queries
-// 4. Register our custom SQL function in `register_functions` below.
-//    We want to use `Uuid::generate()` as implementation
-// 5. Change the ID type in the super module to use the uuid type defined here
-// 6. Bonus Task: Write a migration to convert between a database using integer ids
-//    and UUID id's
-
-#[derive(Debug, Clone, Copy, Eq, PartialEq, Deserialize, Hash, Serialize)]
+#[derive(
+    Debug, Clone, Copy, FromSqlRow, AsExpression, Eq, PartialEq, Deserialize, Hash, Serialize,
+)]
 #[serde(transparent)]
+#[diesel(sql_type = Binary)]
 pub struct Uuid(pub uuid::Uuid);
 
 impl Uuid {
@@ -47,17 +38,35 @@ impl Display for Uuid {
     }
 }
 
+impl ToSql<Binary, Sqlite> for Uuid {
+    fn to_sql<'b>(
+        &'b self,
+        out: &mut diesel::serialize::Output<'b, '_, Sqlite>,
+    ) -> diesel::serialize::Result {
+        <_ as ToSql<Binary, Sqlite>>::to_sql(self.0.as_bytes(), out)
+    }
+}
+
+impl FromSql<Binary, Sqlite> for Uuid {
+    fn from_sql(
+        bytes: <Sqlite as diesel::backend::Backend>::RawValue<'_>,
+    ) -> diesel::deserialize::Result<Self> {
+        let bytes = <Vec<u8> as FromSql<Binary, Sqlite>>::from_sql(bytes)?;
+        Ok(Self(uuid::Uuid::from_slice(bytes.as_slice())?))
+    }
+}
+
 #[declare_sql_function]
-extern "SQL" {}
+extern "SQL" {
+    fn generate_uuid() -> Binary;
+}
 
 pub fn register_functions(conn: &mut SqliteConnection) -> QueryResult<()> {
-    // Register `Uuid::generate` as custom function
+    generate_uuid_utils::register_nondeterministic_impl(conn, Uuid::generate)?;
     Ok(())
 }
 
-// Enable the tests to get some intial testing
-// of your implementation
-#[cfg(all(test, false))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use diesel::Connection;

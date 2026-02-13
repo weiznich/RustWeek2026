@@ -24,13 +24,13 @@ expression: content
 <ul>
   
   <li>
-    <a href="/1/registration_list.html">
+    <a href="/[UUID]/registration_list.html">
       Test Competition 1
     </a>
   </li>
   
   <li>
-    <a href="/2/registration_list.html">
+    <a href="/[UUID]/registration_list.html">
       Test Competition 2
     </a>
   </li>
