@@ -1,15 +1,16 @@
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
 use diesel::prelude::*;
 use diesel::ExpressionMethods;
-use race_timing::database::schema::{competitions, participants, races};
+use race_timing::database::schema::{categories, competitions, participants, races, starts};
 use race_timing::database::Id;
+use tower::ServiceExt;
 
 #[tokio::test]
 async fn check_registration() {
-    let (_router, state) = race_timing::setup(super::test_config(true)).await;
+    let (router, state) = race_timing::setup(super::test_config(true)).await;
 
-    // setup the test case
-    // we need to do some cleanup of the test data here
-    let (participant_count, _competition_id, km11_id) = state
+    let (participant_count, competition_id, km11_id) = state
         .with_connection(|conn| {
             diesel::delete(participants::table).execute(conn)?;
             let km11_id = races::table
@@ -36,18 +37,41 @@ async fn check_registration() {
         "race": km11_id.to_string(),
         "consent": "on",
     }};
-    let _body = serde_urlencoded::to_string(&value).unwrap();
-    // Here we need to perform the actual test work
-    //
-    // For that we need to perform the following steps:
-    // 1. Send the request via axum's oneshot api
-    // 2. Verify that we get back a response indicating that the
-    //    operation was sucessfull
-    // 3. Use the provided state to verify that
-    //    the data are inserted in the database as expected
-    panic!("Do the actual test work");
-}
+    let body = serde_urlencoded::to_string(&value).unwrap();
+    let resp = router
+        .oneshot(
+            Request::post(format!("/{competition_id}/participant/"))
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(Body::new(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
 
-// Bonus task
-// Write a similar test that verifies that we cannot
-// create invalid data (e.g. not checking consent or mismatch in age/race)
+    assert_eq!(resp.status(), StatusCode::SEE_OTHER);
+
+    state
+        .with_connection(move |conn| {
+            let count = participants::table.count().get_result::<i64>(conn)?;
+            assert_eq!(count, 1);
+            let (_id, last_name, first_name, club, category_id, conset_agb, birth_year) =
+                participants::table
+                    .first::<(Id, String, String, Option<String>, Id, bool, i32)>(conn)?;
+
+            assert_eq!(last_name, "Doe");
+            assert_eq!(first_name, "John");
+            assert_eq!(club, Some("RustWeek Running Club".into()));
+            assert_eq!(conset_agb, true);
+            assert_eq!(birth_year, 1996);
+            let (cat_name, race_name) = categories::table
+                .find(category_id)
+                .inner_join(starts::table.inner_join(races::table))
+                .select((categories::label, races::name))
+                .get_result::<(String, String)>(conn)?;
+            assert_eq!(cat_name, "M 31");
+            assert_eq!(race_name, "11km");
+            Ok(())
+        })
+        .await
+        .unwrap();
+}

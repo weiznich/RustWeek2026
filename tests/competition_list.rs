@@ -24,7 +24,7 @@ async fn list_competitions_contains_all_competition() {
     let li_count = content.matches("<li>").count();
     assert_eq!(li_count, 0);
 
-    let _competitions = state
+    let competitions = state
         .with_connection(|conn| {
             // insert some test data here
             let date = Date::from_calendar_date(2024, time::Month::October, 9).unwrap();
@@ -52,16 +52,33 @@ async fn list_competitions_contains_all_competition() {
         })
         .await
         .unwrap();
-    // Here we need to implement the actual test
-    // We need to perform the following steps:
-    // 1. Use axums oneshot api to fetch the competition list
-    // 2. Verify that we get back a successful response
-    // 3. Extract the response as string
-    // 4. Use insta to store a snapshot of the returned HTML
-    // 5. Use simple string matching to verify that 2 links are include
-    // 6. (Bonus) Verify that the links match the following scheme: `/{competition_id}/registration_list.html"`
-    //    and that they match the inserted data
-    //
-    // You can follow the example in `lib.rs` for the the first 3 steps
-    panic!("Implement the actual test");
+
+    let res = router
+        .oneshot(Request::get("/index.html").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+
+    assert_eq!(res.status(), StatusCode::OK);
+    let content =
+        String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
+    insta::assert_snapshot!(content);
+    let li_count = content.matches("<li>").count();
+    assert_eq!(li_count, 2);
+
+    // we search for <a href="{url}">{title}</a> here
+    let parts = content
+        .split("<a href=\"")
+        .skip(1)
+        .flat_map(|s| {
+            let (first, _ignore) = s.split_once("</a>")?;
+            let (url, name) = first.split_once("\">")?;
+            Some((url.trim(), name.trim()))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(parts.len(), 2);
+    for ((competition_id, expected_title), (url, real_title)) in competitions.into_iter().zip(parts)
+    {
+        assert_eq!(format!("/{competition_id}/registration_list.html"), url);
+        assert_eq!(expected_title, real_title);
+    }
 }
