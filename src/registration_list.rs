@@ -1,6 +1,6 @@
 //! Render a list of all participants for a specific competition grouped by races
 use crate::app_state::{self, AppState};
-use crate::database::schema::{categories, participants, races, starts};
+use crate::database::schema::{categories, participants, races, special_categories, starts};
 use crate::database::shared_models::{
     Competition, Race, SpecialCategories, SpecialCategoryPerParticipant,
 };
@@ -91,7 +91,11 @@ fn fetch_competition(
     competition_id: Id,
     conn: &mut SqliteConnection,
 ) -> QueryResult<Option<Competition>> {
-    Ok(None)
+    let competition_info = Competition::query()
+        .find(competition_id)
+        .first(conn)
+        .optional()?;
+    Ok(competition_info)
 }
 
 // This function needs to fetch all races belonging to
@@ -102,7 +106,10 @@ fn fetch_competition(
 //
 // We then need to filter by the given competition id (that's also part of the races table)
 fn fetch_races(competition_id: Id, conn: &mut SqliteConnection) -> QueryResult<Vec<Race>> {
-    Ok(Vec::new())
+    let races = Race::query()
+        .filter(races::competition_id.eq(competition_id))
+        .load(conn)?;
+    Ok(races)
 }
 
 // This function needs to fetch all participants
@@ -124,7 +131,12 @@ fn fetch_participants(
     competition_id: Id,
     conn: &mut SqliteConnection,
 ) -> QueryResult<Vec<ParticipantEntry>> {
-    Ok(Vec::new())
+    let participants = participants::table
+        .inner_join(categories::table.inner_join(starts::table.inner_join(races::table)))
+        .filter(races::competition_id.eq(competition_id))
+        .select(ParticipantEntry::as_select())
+        .load(conn)?;
+    Ok(participants)
 }
 
 // This is the bonus task, you need to fetch
@@ -142,9 +154,19 @@ fn fetch_special_categories(
     Vec<Vec<SpecialCategories>>,
     Vec<Vec<SpecialCategoryPerParticipant>>,
 )> {
-    let special_categories = vec![Vec::<SpecialCategories>::new(); races.len()];
+    let special_categories = SpecialCategories::belonging_to(races)
+        .select(SpecialCategories::as_select())
+        .load(conn)?;
+    let special_categories = special_categories.grouped_by(races);
     let special_categories_per_participant =
-        vec![Vec::<SpecialCategoryPerParticipant>::new(); participants.len()];
+        SpecialCategoryPerParticipant::belonging_to(participants)
+            .inner_join(special_categories::table)
+            .select(SpecialCategoryPerParticipant::as_select())
+            .load(conn)?;
+
+    let special_categories_per_participant =
+        special_categories_per_participant.grouped_by(participants);
+
     Ok((special_categories, special_categories_per_participant))
 }
 
@@ -166,7 +188,6 @@ async fn render_registration_list(
             let races = fetch_races(competition_id, conn)?;
             let (special_categories, special_categories_per_participant) =
                 fetch_special_categories(&participant_list, &races, conn)?;
-            todo!("Implement the functions used above");
 
             Ok((
                 participant_list,
